@@ -5,5 +5,5 @@
   "shell-version": ["45", "46", "47", "48"],
   "url": "https://github.com/trongio/fanbar",
   "settings-schema": "org.gnome.shell.extensions.fanbar",
-  "version-name": "1.0.0"
+  "version-name": "1.1.0"
 }

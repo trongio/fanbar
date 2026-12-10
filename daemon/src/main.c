@@ -16,7 +16,7 @@
 #define OBJ_PATH "/io/github/trongio/Fanbar"
 #define IFACE "io.github.trongio.Fanbar1"
 #define POLKIT_ACTION "io.github.trongio.fanbar.control"
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
 
 static const char introspection_xml[] =
 	"<node>"
