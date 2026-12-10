@@ -12,6 +12,11 @@
       <summary>Text next to the top-bar icon</summary>
       <description>none, rpm (fan speed), temp (temperature) or both.</description>
     </key>
+    <key name="show-readings" type="b">
+      <default>false</default>
+      <summary>Show fan speeds and temperatures in the menu</summary>
+      <description>Off: the menu only sets fans and the daemon never reads fan speeds. On: readings are fetched every 2 s while the menu is open.</description>
+    </key>
     <key name="label-fan" type="s">
       <default>''</default>
       <summary>Fan id the panel label follows</summary>

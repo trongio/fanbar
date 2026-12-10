@@ -2,10 +2,13 @@
 
 Control every fan in your PC from the GNOME top bar.
 
-A fan icon sits in the top bar. Its menu has **Auto**, **Quiet**, **Balanced**, **Performance**, **Custom curves** and a **Fixed speed** slider, plus live RPM, duty and temperature for every fan. An **Edit curves** window lets you shape a curve for each fan.
+A fan icon sits in the top bar. Its menu has **Auto**, **Quiet**, **Balanced**, **Performance**, **Custom curves** and a **Fixed speed** slider. An **Edit curves** window lets you shape a curve for each fan.
+
+By default fanbar only *sets* fans and never reads their speeds. Turn on **Show fan speeds and temperatures** in the extension's settings to get live RPM, duty and temperature for every fan in the menu (refreshed every 2 s, only while the menu is open).
 
 <p align="center">
-  <img src="docs/img/menu.gif" alt="Switching profiles in the fanbar menu" width="350">
+  <img src="docs/img/menu-set-only.png" alt="Default menu: set only" width="295">
+  <img src="docs/img/menu.gif" alt="Switching profiles with readings turned on" width="350">
   <img src="docs/img/prefs.png" alt="Curve editor" width="440">
 </p>
 
@@ -15,7 +18,7 @@ A fan icon sits in the top bar. Its menu has **Auto**, **Quiet**, **Balanced**, 
 
 - **Motherboard fans need zero CPU.** On Nuvoton NCT67xx/NCT68xx Super I/O chips (most ASUS, ASRock, MSI and Gigabyte boards from the last decade) fanbar writes your curve into the chip's own Smart Fan IV engine. The chip follows the curve by itself. Nothing on the PC polls for it.
 - **GPU fans get a tiny daemon.** Graphics cards have no hardware curve, so `fanbard` (C, about 70 KB) wakes once every 2 s, reads only the GPU and CPU temperatures (about 1 µs of NVML time), and applies the curve with hysteresis and ramp limits. It never reads fan speeds in the loop: those are read only while the menu is open. No Python and no shell loops run anywhere in the control path.
-- **The extension does nothing while you don't look.** With the menu closed and no panel label, it has no timers, only D-Bus signals that fire when the profile changes or a critical temperature is hit. Readings are fetched every 2 s only while the menu is open (or the label is turned on).
+- **The extension does nothing while you don't look.** With the menu closed and no panel label, it has no timers, only D-Bus signals that fire when the profile changes or a critical temperature is hit. Readings are off by default; when turned on they are fetched every 2 s only while the menu is open (or the label is turned on).
 
 ## Supported hardware
 

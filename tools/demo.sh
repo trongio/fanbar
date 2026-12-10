@@ -40,6 +40,9 @@ enabled-extensions=['fanbar@trongio.github.io', 'demo-helper@fanbar']
 disable-user-extensions=false
 welcome-dialog-last-shown-version='99'
 
+[org/gnome/shell/extensions/fanbar]
+show-readings=true
+
 [org/gnome/desktop/interface]
 color-scheme='prefer-dark'
 enable-animations=false

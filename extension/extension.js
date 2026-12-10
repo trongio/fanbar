@@ -101,6 +101,7 @@ class FanbarIndicator extends PanelMenu.Button {
         this.menu.connect('open-state-changed', () => this._syncPolling());
         this._settingsIds = [
             this._settings.connect('changed::panel-label', () => this._syncLabel()),
+            this._settings.connect('changed::show-readings', () => this._syncReadings()),
             this._settings.connect('changed::label-fan', () => this._syncLabel()),
         ];
         this._syncLabel();
@@ -182,8 +183,7 @@ class FanbarIndicator extends PanelMenu.Button {
         this._syncPolling();
         this._offline.visible = !available;
         this._profileSection.actor.visible = available;
-        this._fansSep.visible = available;
-        this._fanSection.actor.visible = available;
+        this._syncReadings();
         this._editItem.visible = available;
         if (!available) {
             this._status.label.text = 'Fan control';
@@ -211,10 +211,13 @@ class FanbarIndicator extends PanelMenu.Button {
         else
             this._icon.remove_style_class_name('fanbar-critical');
 
-        let status = `CPU ${fmtTemp(s.cpu_temp)}`;
-        const gpu = s.fans.find(f => f.class === 'gpu');
-        if (gpu)
-            status += `   GPU ${fmtTemp(gpu.temp)}`;
+        let status = 'Fan control';
+        if (this._showReadings()) {
+            status = `CPU ${fmtTemp(s.cpu_temp)}`;
+            const gpu = s.fans.find(f => f.class === 'gpu');
+            if (gpu)
+                status += `   GPU ${fmtTemp(gpu.temp)}`;
+        }
         if (critical)
             status += '   critical: fans at 100%';
         this._status.label.text = status;
@@ -250,11 +253,25 @@ class FanbarIndicator extends PanelMenu.Button {
             this._label.visible = false;
     }
 
-    // Readings are fetched only while visible: menu open or panel label on.
-    // Otherwise the extension has no timer and the daemon reads no fan speeds.
+    _showReadings() {
+        return this._settings.get_boolean('show-readings');
+    }
+
+    _syncReadings() {
+        const show = (this._client?.available ?? false) && this._showReadings();
+        this._fansSep.visible = show;
+        this._fanSection.actor.visible = show;
+        if (this._client?.state)
+            this._onState(this._client.state);
+        this._syncPolling();
+    }
+
+    // Readings are fetched only while visible: menu open with readings on, or panel
+    // label on. Otherwise the extension has no timer and the daemon reads no fan speeds.
     _syncPolling() {
         const want = this._client?.available &&
-            (this.menu.isOpen || this._settings.get_string('panel-label') !== 'none');
+            ((this.menu.isOpen && this._showReadings()) ||
+             this._settings.get_string('panel-label') !== 'none');
         if (want && !this._pollId) {
             this._poll();
             this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {

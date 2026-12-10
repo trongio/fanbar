@@ -137,7 +137,7 @@ Fan ids are `<hwmon name>/pwmN` (or `<name>-<device>/pwmN` when two chips share 
 ## Extension cost model
 
 - Closed menu, no label: two signal subscriptions (`ProfileChanged`, `StateChanged`, both rare) and a bus name watch. No timers.
-- Menu open or label enabled: calls `GetState` every 2 s. Only then does the daemon read fan speeds and duty.
+- Menu open with **Show readings** on (setting `show-readings`, off by default), or panel label enabled: calls `GetState` every 2 s. Only then does the daemon read fan speeds and duty. With readings off and no label, the daemon never reads a fan speed.
 
 ## What the control loop reads
 
