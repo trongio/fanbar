@@ -130,6 +130,14 @@ static void fx_init(Fx *x)
 	x->conf = g_build_filename(x->root, "etc/fanbar.conf", NULL);
 }
 
+/* Opt-in hardware mode: the chip runs the curves itself. */
+#define HW_CONF "[general]\nhardware_curves=true\n"
+static void fx_init_hw(Fx *x)
+{
+	fx_init(x);
+	wf(x->root, "etc/fanbar.conf", HW_CONF);
+}
+
 static void fx_done(Fx *x)
 {
 	fb_engine_free(x->e);
@@ -412,7 +420,7 @@ static void test_discovery_and_protection(void)
 static void test_profiles_hardware_curve(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	fx_open(&x);
 	GError *err = NULL;
 
@@ -454,7 +462,7 @@ static void test_profiles_hardware_curve(void)
 static void test_custom_curve_and_labels(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	fx_open(&x);
 	GError *err = NULL;
 	g_assert_false(fb_engine_set_curve(x.e, "nct6798/pwm1", "40:60,60:50", &err));
@@ -483,42 +491,57 @@ static void test_custom_curve_and_labels(void)
 	fx_done(&x);
 }
 
+static void hot_ticks(Fx *x, long mc, int n)
+{
+	wl(x->root, CORE "temp1_input", mc);
+	for (int i = 0; i < n; i++)
+		fb_engine_tick(x->e);
+}
+
+/* Hardware mode: the override is a flat 100 % curve, never manual mode (the owner's
+ * NCT6798 stays at the manual duty forever after a trip through manual mode). */
 static void test_critical_override(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	fx_open(&x);
 	GError *err = NULL;
 	g_assert_true(fb_engine_set_fixed(x.e, 30, &err));
 	fb_engine_tick(x.e);
 	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 5);
 
-	wl(x.root, CORE "temp1_input", 95000);
-	fb_engine_tick(x.e);
-	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 1);
-	g_assert_cmpint(rl(x.root, NCT "pwm1"), ==, 255);
-	g_assert_cmpint(rl(x.root, NCT "pwm2"), ==, 255);
+	/* one or two hot readings are a sensor spike, not a hot CPU */
+	hot_ticks(&x, 95000, 2);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_auto_point1_pwm"), ==, 77);
+	hot_ticks(&x, 50000, 1);
+	hot_ticks(&x, 95000, 2);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_auto_point1_pwm"), ==, 77);
+	hot_ticks(&x, 95000, 1); /* third in a row */
+	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 5);
+	for (int k = 1; k <= 4; k++) {
+		char rel[96];
+		snprintf(rel, sizeof rel, NCT "pwm1_auto_point%d_pwm", k);
+		g_assert_cmpint(rl(x.root, rel), ==, 255);
+		snprintf(rel, sizeof rel, NCT "pwm2_auto_point%d_pwm", k);
+		g_assert_cmpint(rl(x.root, rel), ==, 255);
+	}
+	g_assert_cmpint(rl(x.root, NCT "pwm1_auto_point5_temp"), ==, 125000);
 	points_eq(x.root, 6, PUMP_T, PUMP_P, 5);
 	g_autofree char *json = fb_engine_json(x.e);
 	g_assert_nonnull(strstr(json, "\"critical\":true"));
 
-	wl(x.root, CORE "temp1_input", 87000); /* below 90 but within the 5 C release band */
-	fb_engine_tick(x.e);
-	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 1);
+	hot_ticks(&x, 87000, 1); /* below 90 but within the 5 C release band */
+	g_assert_cmpint(rl(x.root, NCT "pwm1_auto_point1_pwm"), ==, 255);
 
-	wl(x.root, CORE "temp1_input", 84000);
-	fb_engine_tick(x.e);
+	hot_ticks(&x, 84000, 1);
 	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 5);
 	g_assert_cmpint(rl(x.root, NCT "pwm1_auto_point1_pwm"), ==, 77);
 
 	/* even in Auto, a critical temperature forces 100 % */
 	g_assert_true(fb_engine_set_profile(x.e, "auto", &err));
-	wl(x.root, CORE "temp1_input", 91000);
-	fb_engine_tick(x.e);
-	g_assert_cmpint(rl(x.root, NCT "pwm1"), ==, 255);
-	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 1);
-	wl(x.root, CORE "temp1_input", 60000);
-	fb_engine_tick(x.e);
+	hot_ticks(&x, 91000, 3);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_auto_point1_pwm"), ==, 255);
+	hot_ticks(&x, 60000, 1);
 	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 5);
 	points_eq(x.root, 1, BIOS_T, BIOS_P, 5);
 	fx_done(&x);
@@ -527,7 +550,7 @@ static void test_critical_override(void)
 static void test_drift_reapply(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	fx_open(&x);
 	GError *err = NULL;
 	g_assert_true(fb_engine_set_profile(x.e, "balanced", &err));
@@ -541,7 +564,7 @@ static void test_drift_reapply(void)
 static void test_restore_all(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	fx_open(&x);
 	GError *err = NULL;
 	g_assert_true(fb_engine_set_profile(x.e, "performance", &err));
@@ -562,7 +585,7 @@ static void test_restore_all(void)
 static void test_pcquiet_import(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	/* the chip currently runs pc-quiet's curve; its backups hold the BIOS values,
 	 * recorded under an older hwmon index */
 	int pq_t[5] = { 40000, 55000, 70000, 85000, 125000 };
@@ -601,8 +624,8 @@ static void test_pcquiet_import(void)
 static void test_pump_opt_in(void)
 {
 	Fx x;
-	fx_init(&x);
-	wf(x.root, "etc/fanbar.conf", "[fan nct6798/pwm6]\nallow_control=true\n");
+	fx_init_hw(&x);
+	wf(x.root, "etc/fanbar.conf", HW_CONF "[fan nct6798/pwm6]\nallow_control=true\n");
 	fx_open(&x);
 	g_autofree char *json = fb_engine_json(x.e);
 	char *pump = strstr(json, "\"id\":\"nct6798/pwm6\"");
@@ -646,13 +669,24 @@ static void test_software_channels(void)
 	g_assert_cmpint(rl(x.root, "sys/class/hwmon/hwmon9/pwm1"), ==, 99);
 	g_assert_cmpint(rl(x.root, "sys/class/hwmon/hwmon9/pwm1_enable"), ==, 2);
 
-	/* ramp limit: CPU jumps to 80 C, chip fan may rise 15 % per tick */
+	/* CPU jumps to 80 C: chip fans follow a smoothed CPU temperature (8 s time
+	 * constant, 2 s ticks: 50 + 0.2 * 30 = 56 C -> 61 %) ... */
 	wl(x.root, CORE "temp1_input", 80000);
 	fb_engine_tick(x.e);
-	g_assert_cmpint(rl(x.root, "sys/class/hwmon/hwmon7/pwm1"), ==, fb_pct_to_pwm(70));
-	/* GPU critical (85 C) forces 100 % at once */
+	g_assert_cmpint(rl(x.root, "sys/class/hwmon/hwmon7/pwm1"), ==, fb_pct_to_pwm(61));
+	/* ... and get there within about half a minute, 15 % per tick at most */
+	for (int i = 0; i < 15; i++)
+		fb_engine_tick(x.e);
+	g_assert_cmpint(rl(x.root, "sys/class/hwmon/hwmon7/pwm1"), >=, fb_pct_to_pwm(95));
+	/* GPU critical (85 C) forces 100 % after three readings in a row */
 	wl(x.root, "sys/class/hwmon/hwmon8/temp2_input", 86000);
 	fb_engine_tick(x.e);
+	fb_engine_tick(x.e);
+	g_autofree char *j2 = fb_engine_json(x.e);
+	g_assert_nonnull(strstr(strstr(j2, "\"id\":\"amdgpu/pwm1\""), "\"forced\":false"));
+	fb_engine_tick(x.e);
+	g_autofree char *j3 = fb_engine_json(x.e);
+	g_assert_nonnull(strstr(strstr(j3, "\"id\":\"amdgpu/pwm1\""), "\"forced\":true"));
 	g_assert_cmpint(rl(x.root, "sys/class/hwmon/hwmon8/pwm1"), ==, 255);
 
 	g_assert_true(fb_engine_set_profile(x.e, "auto", &err));
@@ -660,11 +694,81 @@ static void test_software_channels(void)
 	fx_done(&x);
 }
 
+/* Default mode on the owner's board: the NCT6798 does not follow Smart Fan IV curves
+ * once Linux has touched it, so the daemon drives the case fans in manual mode and
+ * Auto follows the saved BIOS curve in software. */
+static void test_chip_software_default(void)
+{
+	Fx x;
+	fx_init(&x);
+	fx_open(&x);
+	GError *err = NULL;
+	g_autofree char *json = fb_engine_json(x.e);
+	g_assert_nonnull(strstr(strstr(json, "\"id\":\"nct6798/pwm1\""), "\"mode\":\"software\""));
+	g_assert_cmpint(fb_engine_profile(x.e), ==, FB_PROFILE_AUTO);
+
+	/* Auto: BIOS curve 20:20,45:40,65:70,70:100 at 50 C, chip points untouched */
+	FbCurve bios = C("20:20,45:40,65:70,70:100");
+	fb_engine_apply(x.e);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 1);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), ==, fb_pct_to_pwm(fb_curve_eval(&bios, 50)));
+	g_assert_cmpint(rl(x.root, NCT "pwm2"), ==, fb_pct_to_pwm(fb_curve_eval(&bios, 50)));
+	points_eq(x.root, 1, BIOS_T, BIOS_P, 5);
+	g_assert_cmpint(rl(x.root, NCT "pwm6_enable"), ==, 5); /* pump untouched */
+	g_assert_cmpint(rl(x.root, NCT "pwm6"), ==, 255);
+	points_eq(x.root, 6, PUMP_T, PUMP_P, 5);
+
+	/* Auto keeps following the temperature (smoothed, 15 % per tick at most) */
+	wl(x.root, CORE "temp1_input", 66000);
+	for (int i = 0; i < 20; i++)
+		fb_engine_tick(x.e);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), >=, fb_pct_to_pwm(fb_curve_eval(&bios, 64)));
+	wl(x.root, CORE "temp1_input", 50000);
+	for (int i = 0; i < 40; i++)
+		fb_engine_tick(x.e);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), <=, fb_pct_to_pwm(fb_curve_eval(&bios, 54)));
+
+	/* a profile: quiet 40:35,55:57,70:78,85:100 at 50 C (smoothing settled) */
+	g_assert_true(fb_engine_set_profile(x.e, "quiet", &err));
+	FbCurve quiet = C("40:35,55:57,70:78,85:100");
+	long q = rl(x.root, NCT "pwm1");
+	g_assert_cmpint(q, >=, fb_pct_to_pwm(fb_curve_eval(&quiet, 50)));
+	g_assert_cmpint(q, <=, fb_pct_to_pwm(fb_curve_eval(&quiet, 52)));
+	points_eq(x.root, 1, BIOS_T, BIOS_P, 5); /* the chip's curve is never rewritten */
+
+	/* critical: manual 100 %, then back to the curve */
+	hot_ticks(&x, 95000, 3);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), ==, 255);
+	g_assert_cmpint(rl(x.root, NCT "pwm2"), ==, 255);
+	g_assert_cmpint(rl(x.root, NCT "pwm6_enable"), ==, 5);
+	hot_ticks(&x, 50000, 1);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), <, 255);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 1);
+
+	/* someone puts the header back on the chip's curve (BIOS on resume): retaken */
+	wl(x.root, NCT "pwm1_enable", 5);
+	wl(x.root, NCT "pwm1", 255);
+	for (int i = 0; i < 15; i++)
+		fb_engine_tick(x.e);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 1);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), <, 255);
+
+	/* daemon stop: BIOS settings back, with the duty the BIOS curve asks for now */
+	wl(x.root, CORE "temp1_input", 60000);
+	g_free(fb_engine_json(x.e)); /* reads the current temperature */
+	fb_engine_restore(x.e);
+	g_assert_cmpint(rl(x.root, NCT "pwm1_enable"), ==, 5);
+	points_eq(x.root, 1, BIOS_T, BIOS_P, 5);
+	g_assert_cmpint(rl(x.root, NCT "pwm1"), ==, fb_pct_to_pwm(fb_curve_eval(&bios, 60)));
+	g_assert_cmpint(rl(x.root, NCT "pwm6"), ==, 255);
+	fx_done(&x);
+}
+
 /* The loop never reads fan speeds and publishes only state changes. */
 static void test_loop_publishes_state_only(void)
 {
 	Fx x;
-	fx_init(&x);
+	fx_init_hw(&x);
 	fx_open(&x);
 	GError *err = NULL;
 	g_assert_true(fb_engine_set_profile(x.e, "quiet", &err));
@@ -678,7 +782,9 @@ static void test_loop_publishes_state_only(void)
 	g_autofree char *rp = g_build_filename(x.root, NCT "fan1_input", NULL);
 	g_unlink(rp);
 	g_assert_false(fb_engine_tick(x.e));
-	wl(x.root, CORE "temp1_input", 95000); /* critical: a state change */
+	wl(x.root, CORE "temp1_input", 95000); /* critical (third reading): a state change */
+	g_assert_false(fb_engine_tick(x.e));
+	g_assert_false(fb_engine_tick(x.e));
 	g_assert_true(fb_engine_tick(x.e));
 	g_autofree char *json = fb_engine_json(x.e);
 	g_assert_nonnull(strstr(json, "\"critical\":true"));
@@ -725,8 +831,9 @@ static void test_nvml(void)
 	g_assert_cmpstr(v, ==, "30");
 	g_clear_pointer(&v, g_free);
 
-	g_file_set_contents(tf, "88", -1, NULL); /* over gpu_critical (85) */
-	fb_engine_tick(x.e);
+	g_file_set_contents(tf, "88", -1, NULL); /* over gpu_critical (85), three readings */
+	for (int i = 0; i < 3; i++)
+		fb_engine_tick(x.e);
 	g_file_get_contents(f0, &v, NULL, NULL);
 	g_assert_cmpstr(v, ==, "100");
 	g_clear_pointer(&v, g_free);
@@ -769,6 +876,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/engine/pc-quiet-import", test_pcquiet_import);
 	g_test_add_func("/engine/pump-opt-in", test_pump_opt_in);
 	g_test_add_func("/engine/software", test_software_channels);
+	g_test_add_func("/engine/chip-software", test_chip_software_default);
 	g_test_add_func("/engine/nvml", test_nvml);
 	g_test_add_func("/engine/state-only", test_loop_publishes_state_only);
 	return g_test_run();

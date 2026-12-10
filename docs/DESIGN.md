@@ -24,13 +24,17 @@ The daemon must be small, start early, and have no runtime to install. GLib/GIO 
 
 | Kind | When | Control |
 | --- | --- | --- |
-| hardware | `nct6775` driver chip, channel has 3+ `pwmN_auto_pointK_*` points, BIOS left it in Smart Fan IV (`pwmN_enable=5`) | curve written into the chip's points; the chip runs it with zero CPU |
-| software | `nct6775` channel in another mode, `it87`, `amdgpu`, NVML GPU fans | daemon evaluates the curve every tick (2 s) and writes PWM (manual mode, `pwmN_enable=1`) or NVML speed |
+| hardware (opt-in) | `hardware_curves=true`, `nct6775` driver chip, channel has 3+ `pwmN_auto_pointK_*` points, BIOS left it in Smart Fan IV (`pwmN_enable=5`) | curve written into the chip's points; the chip runs it with zero CPU |
+| software | every other `nct6775` channel, `it87`, `amdgpu`, NVML GPU fans | daemon evaluates the curve every tick (2 s) and writes PWM (manual mode, `pwmN_enable=1`) or NVML speed |
 | monitor | unknown hwmon drivers, tach-only headers with a spinning fan, GPU fans when `control_gpu=false` | read only |
 
 Empty headers (0 rpm, no PWM) are hidden.
 
-### Hardware curves
+### Why chip curves are opt-in
+
+On the owner's ASUS ROG STRIX B760-I the NCT6798 stopped running its Smart Fan IV curve: with `pwmN_enable=5`, valid points and a live temperature source, the duty stayed at the last value written in manual mode (255 after a critical override, 100 after a manual test) for minutes while the source moved between 34 and 72 °C, and pointing `pwmN_temp_sel` at another sensor did not move it either. The BIOS shipped step times of 0, which the Linux driver can no longer write (it clamps to one 400 ms unit), so that change is the main suspect, but it was not proven. A curve in a chip that does not run it leaves the fans at a fixed speed whatever the temperature, so channels the BIOS ran on Smart Fan IV are driven in software by default. Their BIOS curve (points 1..n-1 of the saved original, without the critical point) becomes the **Auto** curve, followed by the daemon.
+
+### Hardware curves (opt-in)
 
 Smart Fan IV chips have a fixed number of points (5 on the NCT6798). The last point is the chip's critical point and is never changed. A profile curve is resampled to the remaining points (4), floored to the fan's minimum, and written in an order that keeps the points sorted at every step (temperatures raised from the top, lowered from the bottom). Step-up/step-down times and temperature tolerance are only ever raised, for gentler ramps.
 
@@ -78,7 +82,15 @@ The decision uses the snapshot saved on first run, so it does not change later. 
 
 ### Critical temperature
 
-`cpu_critical` (90 °C) applies to motherboard fans, `gpu_critical` (85 °C) to GPU fans. At or above it, each controllable fan is switched to 100 % immediately (hardware channels go to manual 255) regardless of profile, Auto included. The override ends once the temperature is `critical_release` (5 °C) below the limit, and the profile is re-applied.
+`cpu_critical` (90 °C) applies to motherboard fans, `gpu_critical` (85 °C) to GPU fans. After three readings in a row at or above it (CPU package sensors spike for a single 2 s reading all the time), each controllable fan is switched to 100 % regardless of profile, Auto included. Software channels get PWM 255; hardware channels get a flat 255 curve and stay in Smart Fan IV mode, never manual mode, because a chip like the one above may never leave the manual duty again. The override ends once the temperature is `critical_release` (5 °C) below the limit, and the profile is re-applied.
+
+### Smoothing
+
+Motherboard fan curves follow the CPU package temperature through an exponential filter with an 8 s time constant (factor 0.2 per 2 s tick), so the fans do not chase single-reading spikes; a sustained rise reaches them within about 15 s, and the ramp limit (15 % per tick up, 5 % down) still applies. The critical override uses the raw temperature. GPU temperatures are smooth already and are used as read.
+
+### Drift
+
+Every 15 ticks (about 30 s) the daemon checks that each software-driven header is still in manual mode (`pwmN_enable=1`) and rewrites its duty; if the BIOS (after resume) or a boot script put it back on the chip's curve, it is taken back. Hardware channels are checked against the points last written.
 
 ### Original settings
 
@@ -143,7 +155,7 @@ Fan ids are `<hwmon name>/pwmN` (or `<name>-<device>/pwmN` when two chips share 
 
 Fan speeds are never needed to *set* fans, so the 2 s loop reads only what drives a decision:
 
-- the CPU package temperature (critical override, software motherboard curves);
+- the CPU package temperature (critical override, motherboard curves);
 - each GPU's temperature, only if that GPU has a fan fanbar controls (one NVML call, about 1 µs).
 
 It does not read RPM, duty, or the temperature of fans the chip drives itself. Measured on an RTX 3090: reading the two GPU fan speeds cost about 0.8 ms of CPU per tick, the temperature read costs about 1 µs. Readings are taken only inside `GetState`, which the extension calls only while its menu or label is visible.
@@ -151,6 +163,6 @@ It does not read RPM, duty, or the temperature of fans the chip drives itself. M
 
 ## Testing
 
-- `make check` builds the engine with ASan/UBSan and runs 22 tests: curve math, validation, resampling, clamping, hysteresis, ramp limits, stop-safe behaviour, config parsing and rejection, pump detection, floors, and integration tests that build a mock hwmon tree (the owner's NCT6798 layout, an IT8686, an AMD GPU, an unknown driver) in a temp dir: discovery, profile writes, pump untouched, fixed speed floors, custom curves, persistence across restarts, critical override with release band (also in Auto), drift re-apply, restore, pc-quiet import, pump opt-in, software channels with ramp limits, and that the loop never reads fan speeds or publishes readings.
+- `make check` builds the engine with ASan/UBSan and runs 23 tests: curve math, validation, resampling, clamping, hysteresis, ramp limits, stop-safe behaviour, config parsing and rejection, pump detection, floors, and integration tests that build a mock hwmon tree (the owner's NCT6798 layout, an IT8686, an AMD GPU, an unknown driver) in a temp dir: discovery, profile writes, pump untouched, fixed speed floors, custom curves, persistence across restarts, critical override with release band (also in Auto), drift re-apply, restore, pc-quiet import, pump opt-in, software channels with smoothing and ramp limits, software control of the NCT6798 by default (Auto follows the BIOS curve, critical override, retaking a header put back on the chip's curve, restore with a sane duty), and that the loop never reads fan speeds or publishes readings.
 - A fake `libnvidia-ml.so.1` (`daemon/tests/fake_nvml.c`) stands in for an RTX 3090 with two fans, loaded through `LD_LIBRARY_PATH`, for the NVML test and the demo.
 - `tools/demo.sh` runs a throwaway headless GNOME Shell on a private D-Bus session with keyfile settings, the daemon on the session bus against the mock tree and fake NVML, and a helper extension that clicks through the menu and saves the screenshots used in the README.

@@ -11,11 +11,13 @@
 #include <string.h>
 
 #define MAX_IDX 16
-#define VERIFY_EVERY 15 /* ticks between hardware-curve drift checks (~30 s) */
+#define VERIFY_EVERY 15 /* ticks between drift checks (~30 s) */
+#define CRIT_SAMPLES 3  /* consecutive hot readings before the 100 % override */
+#define CPU_TAU_S 8.0   /* smoothing time constant of the CPU temperature for curves */
 #define PUMP_RPM 2500
 
 typedef enum {
-	K_HW_CURVE,  /* chip runs our curve itself (nct67xx Smart Fan IV): zero CPU */
+	K_HW_CURVE,  /* chip runs our curve itself (nct67xx Smart Fan IV, opt-in) */
 	K_HW_MANUAL, /* hwmon pwm driven by the daemon's software curve */
 	K_NVML,      /* NVIDIA fan driven by the daemon's software curve */
 	K_MONITOR,   /* read-only: tach without pwm, unknown driver, or GPU control off */
@@ -36,7 +38,9 @@ typedef struct {
 	int rpm, pct;
 	double temp;
 	bool hot, forced, touched, manual_set;
+	int hot_count;  /* consecutive readings at or above the critical limit */
 	FbSoftState soft;
+	FbCurve bios;   /* BIOS Smart Fan curve, followed in software by Auto (n = 0: none) */
 	FbCurve hw;     /* points we expect in the chip (k = npoints - 1) */
 	int hw_enable;  /* enable value we expect, 0 = do not verify */
 	int last_pct;   /* last software value written, -1 none */
@@ -50,8 +54,9 @@ struct FbEngine {
 	GPtrArray *fans;
 	GKeyFile *orig;
 	char *orig_path, *state_path, *board, *cpu_temp_path;
-	double cpu_temp;
-	bool cpu_hot;
+	double cpu_temp, cpu_ctl; /* raw, and smoothed for chip fan curves */
+	bool cpu_hot, cpu_ctl_init;
+	int cpu_hot_count;
 	bool imported_pcquiet;
 	unsigned ticks, last_rescan_tick;
 	bool need_rescan;
@@ -269,6 +274,24 @@ static FbOriginal orig_snapshot(FbEngine *e, const char *id, int npoints)
 	return o;
 }
 
+/* The BIOS curve from the saved original points, without the last (critical) point. */
+static void bios_curve(FbEngine *e, Fan *f)
+{
+	FbCurve c = { 0 };
+	for (int k = 1; k < f->npoints && c.n < FB_MAX_POINTS; k++) {
+		char kt[32], kp[32];
+		snprintf(kt, sizeof kt, "point%d_temp", k);
+		snprintf(kp, sizeof kp, "point%d_pwm", k);
+		long t = orig_get(e, f->id, kt, -1), p = orig_get(e, f->id, kp, -1);
+		if (t < 0 || p < 0)
+			break;
+		c.p[c.n++] = (FbPoint){ (int)(t / 1000), fb_pwm_to_pct((int)p) };
+	}
+	if (!fb_curve_validate(&c, NULL))
+		c.n = 0; /* pumps (flat 100 %) and odd BIOS tables: Auto restores instead */
+	f->bios = c;
+}
+
 /* ---------- discovery ---------- */
 
 static char *find_temp_by_label(const char *dir, const char *const *labels)
@@ -342,14 +365,18 @@ static void add_hwmon_channel(FbEngine *e, const char *dir, const char *name, co
 		FbOriginal o = orig_snapshot(e, f->id, f->npoints);
 		const FbFanCfg *fc = fb_config_fan(&e->cfg, f->id);
 		f->pump = map_pump || fb_is_pump_like(f->label, &o) || fc->protect == 1;
-		f->kind = g_str_has_prefix(name, "nct6") && f->npoints >= 3 && o.enable == 5
-				  ? K_HW_CURVE
-				  : K_HW_MANUAL;
+		/* The BIOS ran this header on a Smart Fan IV curve. Some chips (the owner's
+		 * NCT6798 on an ASUS B760-I) stop following any curve once Linux has touched
+		 * them, so by default the daemon drives the fan and follows the curve itself. */
+		bool sf4 = g_str_has_prefix(name, "nct6") && f->npoints >= 3 && o.enable == 5;
+		f->kind = sf4 && e->cfg.hw_curves ? K_HW_CURVE : K_HW_MANUAL;
 		int bios_min = -1;
-		if (f->kind == K_HW_CURVE)
+		if (sf4) {
 			for (int k = 0; k < o.npoints; k++)
 				if (bios_min < 0 || fb_pwm_to_pct(o.point_pwm[k]) < bios_min)
 					bios_min = fb_pwm_to_pct(o.point_pwm[k]);
+			bios_curve(e, f);
+		}
 		f->controllable = !f->pump || fc->allow_control == 1;
 		f->stop_safe = fc->stop_safe == 1 && !f->pump;
 		f->min_pct = fb_effective_min(fc, f->cls, f->pump, bios_min, 0);
@@ -363,7 +390,7 @@ static void add_hwmon_channel(FbEngine *e, const char *dir, const char *name, co
 		f->temp_path = find_temp_by_label(dir, gl);
 		if (!f->temp_path)
 			f->temp_path = P(dir, "temp1_input");
-	} else if (f->kind == K_HW_CURVE) {
+	} else if (f->kind != K_MONITOR) {
 		long sel = rd(dir, -1, "pwm%d_temp_sel", idx);
 		g_autofree char *tp = P(dir, "temp%ld_input", sel);
 		if (sel >= 1 && sel <= 32 && fb_exists(tp))
@@ -574,6 +601,12 @@ static bool restore_fan(FbEngine *e, Fan *f)
 			fb_write_long(p, v); /* best effort: some chips refuse these */
 		}
 	}
+	if (f->kind == K_HW_MANUAL && f->bios.n > 0) {
+		/* a chip that no longer follows its curve keeps the last duty it had: leave
+		 * the one the BIOS curve asks for now rather than whatever we last set */
+		g_autofree char *p = P(f->dir, "pwm%d", f->idx);
+		fb_write_long(p, fb_pct_to_pwm(fb_curve_eval(&f->bios, e->cpu_temp)));
+	}
 	long en = orig_get(e, f->id, "enable", -1);
 	long pwm = orig_get(e, f->id, "pwm", -1);
 	if (en >= 0)
@@ -598,6 +631,13 @@ static void fan_curve(FbEngine *e, Fan *f, FbCurve *c)
 	switch (e->st.profile) {
 	case FB_PROFILE_FIXED:
 		*c = (FbCurve){ 2, { { 0, e->st.fixed_pct }, { 100, e->st.fixed_pct } } };
+		break;
+	case FB_PROFILE_AUTO:
+		if (f->bios.n > 0) {
+			*c = f->bios;
+			break;
+		}
+		fb_profile_curve(FB_PROFILE_BALANCED, f->cls, c);
 		break;
 	case FB_PROFILE_CUSTOM: {
 		const FbCurve *u = g_hash_table_lookup(e->st.curves, f->id);
@@ -683,8 +723,12 @@ static void force_full(FbEngine *e, Fan *f)
 		f->last_pct = -1;
 		write_soft(e, f, 100);
 	} else if (f->kind == K_HW_CURVE) {
-		wr(f->dir, 1, "pwm%d_enable", f->idx);
-		wr(f->dir, 255, "pwm%d", f->idx);
+		/* a flat 100 % curve, not manual mode: some chips never leave the manual
+		 * duty again after a trip through manual mode */
+		for (int k = 1; k < f->npoints && k <= FB_MAX_POINTS; k++)
+			wr(f->dir, 255, "pwm%d_auto_point%d_pwm", f->idx, k);
+		if (rd(f->dir, -1, "pwm%d_enable", f->idx) != 5)
+			wr(f->dir, 5, "pwm%d_enable", f->idx);
 		f->hw_enable = 0;
 		f->touched = true;
 	}
@@ -693,7 +737,13 @@ static void force_full(FbEngine *e, Fan *f)
 
 static double fan_control_temp(FbEngine *e, Fan *f)
 {
-	return f->cls == FB_CLASS_CHIP && f->kind != K_HW_CURVE ? e->cpu_temp : f->temp;
+	return f->cls == FB_CLASS_CHIP && f->kind != K_HW_CURVE ? e->cpu_ctl : f->temp;
+}
+
+/* Auto on a header the BIOS ran on a curve: the daemon follows that curve itself. */
+static bool soft_auto(const Fan *f)
+{
+	return f->kind == K_HW_MANUAL && f->bios.n > 0;
 }
 
 static void soft_step(FbEngine *e, Fan *f)
@@ -713,7 +763,7 @@ static void apply_fan(FbEngine *e, Fan *f)
 		force_full(e, f);
 		return;
 	}
-	if (e->st.profile == FB_PROFILE_AUTO) {
+	if (e->st.profile == FB_PROFILE_AUTO && !soft_auto(f)) {
 		restore_fan(e, f);
 		return;
 	}
@@ -794,13 +844,31 @@ static void read_sensors(FbEngine *e, bool full)
 	}
 }
 
-static bool update_hot(bool hot, double temp, int crit, int release)
+/* Hot after CRIT_SAMPLES readings in a row at or above the limit (CPU sensors spike
+ * for a single reading all the time); cool again once below limit - release. */
+static bool update_hot(bool hot, int *count, double temp, int crit, int release)
 {
-	if (temp >= crit)
+	*count = temp >= crit ? MIN(*count + 1, CRIT_SAMPLES) : 0;
+	if (*count >= CRIT_SAMPLES)
 		return true;
-	if (hot && temp > crit - release)
-		return true;
-	return false;
+	return hot && temp > crit - release;
+}
+
+/* Exponential smoothing of the CPU temperature that chip fan curves follow. */
+static void smooth_cpu(FbEngine *e)
+{
+	double a = e->cfg.interval_ms / (e->cfg.interval_ms + CPU_TAU_S * 1000.0);
+	if (!e->cpu_ctl_init)
+		e->cpu_ctl = e->cpu_temp;
+	else
+		e->cpu_ctl += a * (e->cpu_temp - e->cpu_ctl);
+	e->cpu_ctl_init = true;
+}
+
+/* Has someone else (BIOS after resume, pc-quiet) taken a software fan out of manual mode? */
+static bool manual_drifted(Fan *f)
+{
+	return f->kind == K_HW_MANUAL && f->manual_set && rd(f->dir, -1, "pwm%d_enable", f->idx) != 1;
 }
 
 /* ---------- public API ---------- */
@@ -864,6 +932,7 @@ FbEngine *fb_engine_new(const FbOptions *opt, GError **err)
 	if (first_run)
 		fb_state_save(&e->st, e->state_path, NULL);
 	read_sensors(e, true);
+	smooth_cpu(e);
 	return e;
 fail:
 	fb_engine_free(e);
@@ -938,17 +1007,29 @@ bool fb_engine_tick(FbEngine *e)
 	if (e->need_rescan && e->ticks - e->last_rescan_tick >= 5)
 		fb_engine_rescan(e);
 	read_sensors(e, false);
-	e->cpu_hot = update_hot(e->cpu_hot, e->cpu_temp, e->cfg.cpu_crit, e->cfg.crit_release);
+	smooth_cpu(e);
+	e->cpu_hot = update_hot(e->cpu_hot, &e->cpu_hot_count, e->cpu_temp, e->cfg.cpu_crit,
+				e->cfg.crit_release);
 	bool verify = e->ticks % VERIFY_EVERY == 0;
 
 	for (guint i = 0; i < e->fans->len; i++) {
 		Fan *f = e->fans->pdata[i];
 		if (!f->controllable)
 			continue;
-		bool hot = f->cls == FB_CLASS_CHIP
-				   ? e->cpu_hot
-				   : update_hot(f->hot, f->temp, e->cfg.gpu_crit, e->cfg.crit_release);
+		bool hot = f->cls == FB_CLASS_CHIP ? e->cpu_hot
+						   : update_hot(f->hot, &f->hot_count, f->temp,
+								e->cfg.gpu_crit, e->cfg.crit_release);
 		f->hot = hot;
+		if (verify && f->kind == K_HW_MANUAL && f->manual_set) {
+			if (manual_drifted(f)) {
+				g_message("%s: taken out of manual mode behind our back, taking it back",
+					  f->id);
+				f->manual_set = false;
+				if (f->forced)
+					force_full(e, f);
+			}
+			f->last_pct = -1; /* rewrite the duty now and then, in case it was changed */
+		}
 		if (hot && !f->forced) {
 			force_full(e, f);
 		} else if (!hot && f->forced) {
@@ -957,8 +1038,8 @@ bool fb_engine_tick(FbEngine *e)
 			apply_fan(e, f);
 		} else if (f->forced) {
 			continue;
-		} else if (e->st.profile != FB_PROFILE_AUTO &&
-			   (f->kind == K_HW_MANUAL || f->kind == K_NVML)) {
+		} else if ((f->kind == K_HW_MANUAL || f->kind == K_NVML) &&
+			   (e->st.profile != FB_PROFILE_AUTO || soft_auto(f))) {
 			soft_step(e, f);
 		} else if (f->kind == K_HW_CURVE && verify && hw_drifted(f)) {
 			g_message("%s: chip settings changed behind our back, re-applying", f->id);

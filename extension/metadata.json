@@ -1,7 +1,7 @@
 {
   "uuid": "fanbar@trongio.github.io",
   "name": "Fanbar",
-  "description": "Control every fan in your PC from the top bar: Auto, Quiet, Balanced, Performance, custom curves or a fixed speed, with live RPM and temperatures.\n\nMotherboard fans run their curve inside the fan chip (zero CPU); GPU fans are driven by a tiny system daemon. Needs the fanbard daemon from the project page (sudo ./install.sh).",
+  "description": "Control every fan in your PC from the top bar: Auto, Quiet, Balanced, Performance, custom curves or a fixed speed, with live RPM and temperatures.\n\nMotherboard and GPU fans are driven by a tiny system daemon written in C. Needs the fanbard daemon from the project page (sudo ./install.sh).",
   "shell-version": ["45", "46", "47", "48"],
   "url": "https://github.com/trongio/fanbar",
   "settings-schema": "org.gnome.shell.extensions.fanbar",

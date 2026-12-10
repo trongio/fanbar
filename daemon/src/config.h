@@ -44,6 +44,7 @@ typedef struct {
 	int ramp_up;      /* % per tick, software curves */
 	int ramp_down;    /* % per tick, software curves */
 	bool control_gpu; /* manage GPU fans at all */
+	bool hw_curves;   /* let nct67xx chips run curves themselves (Smart Fan IV) */
 	GHashTable *fans; /* id -> FbFanCfg* */
 } FbConfig;
 

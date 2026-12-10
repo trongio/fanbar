@@ -65,6 +65,7 @@ void fb_config_init_defaults(FbConfig *c)
 	c->ramp_up = 15;
 	c->ramp_down = 5;
 	c->control_gpu = true;
+	c->hw_curves = false;
 	c->fans = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 }
 
@@ -146,7 +147,7 @@ bool fb_config_load(FbConfig *c, const char *path, GError **err)
 		return false;
 	}
 	FbConfig n = *c;
-	int gpu = c->control_gpu;
+	int gpu = c->control_gpu, hw = c->hw_curves;
 	n.fans = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	bool ok = kf_int(kf, "general", "cpu_critical", &n.cpu_crit, err) &&
 		  kf_int(kf, "general", "gpu_critical", &n.gpu_crit, err) &&
@@ -155,8 +156,10 @@ bool fb_config_load(FbConfig *c, const char *path, GError **err)
 		  kf_int(kf, "general", "hysteresis", &n.hysteresis, err) &&
 		  kf_int(kf, "general", "ramp_up", &n.ramp_up, err) &&
 		  kf_int(kf, "general", "ramp_down", &n.ramp_down, err) &&
-		  kf_bool(kf, "general", "control_gpu", &gpu, err);
+		  kf_bool(kf, "general", "control_gpu", &gpu, err) &&
+		  kf_bool(kf, "general", "hardware_curves", &hw, err);
 	n.control_gpu = gpu;
+	n.hw_curves = hw;
 
 	g_auto(GStrv) groups = g_key_file_get_groups(kf, NULL);
 	for (int i = 0; ok && groups[i]; i++) {
