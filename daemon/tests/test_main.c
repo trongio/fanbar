@@ -660,6 +660,63 @@ static void test_software_channels(void)
 	fx_done(&x);
 }
 
+/* Needs the fake NVML library (make check sets LD_LIBRARY_PATH and FAKE_NVML_DIR). */
+static void test_nvml(void)
+{
+	const char *dir = g_getenv("FAKE_NVML_DIR");
+	if (!dir) {
+		g_test_skip("FAKE_NVML_DIR not set");
+		return;
+	}
+	g_autofree char *tf = g_build_filename(dir, "temp", NULL);
+	g_autofree char *f0 = g_build_filename(dir, "fan0", NULL);
+	g_autofree char *f1 = g_build_filename(dir, "fan1", NULL);
+	g_file_set_contents(tf, "70", -1, NULL);
+	Fx x;
+	fx_init(&x);
+	FbOptions o = { .sysfs_root = x.root, .state_dir = x.state, .config_path = x.conf,
+			.use_nvml = true };
+	GError *err = NULL;
+	x.e = fb_engine_new(&o, &err);
+	g_assert_no_error(err);
+	g_autofree char *json = fb_engine_json(x.e);
+	g_assert_nonnull(strstr(json, "\"id\":\"nvidia0/fan0\",\"label\":\"RTX 3090 fan 1\""));
+	g_assert_nonnull(strstr(json, "\"id\":\"nvidia0/fan1\""));
+
+	fb_engine_apply(x.e); /* auto: hand both fans to the driver */
+	g_autofree char *v = NULL;
+	g_file_get_contents(f0, &v, NULL, NULL);
+	g_assert_cmpstr(v, ==, "auto");
+	g_clear_pointer(&v, g_free);
+
+	g_assert_true(fb_engine_set_profile(x.e, "balanced", &err)); /* GPU 70:70 */
+	g_file_get_contents(f1, &v, NULL, NULL);
+	g_assert_cmpstr(v, ==, "70");
+	g_clear_pointer(&v, g_free);
+
+	g_assert_true(fb_engine_set_fixed(x.e, 10, &err)); /* below the card's 30 % floor */
+	g_file_get_contents(f0, &v, NULL, NULL);
+	g_assert_cmpstr(v, ==, "30");
+	g_clear_pointer(&v, g_free);
+
+	g_file_set_contents(tf, "88", -1, NULL); /* over gpu_critical (85) */
+	fb_engine_tick(x.e);
+	g_file_get_contents(f0, &v, NULL, NULL);
+	g_assert_cmpstr(v, ==, "100");
+	g_clear_pointer(&v, g_free);
+
+	g_file_set_contents(tf, "60", -1, NULL);
+	fb_engine_tick(x.e);
+	g_file_get_contents(f0, &v, NULL, NULL);
+	g_assert_cmpstr(v, ==, "30");
+	g_clear_pointer(&v, g_free);
+
+	fb_engine_restore(x.e); /* daemon stop: driver auto again */
+	g_file_get_contents(f1, &v, NULL, NULL);
+	g_assert_cmpstr(v, ==, "auto");
+	fx_done(&x);
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -686,5 +743,6 @@ int main(int argc, char **argv)
 	g_test_add_func("/engine/pc-quiet-import", test_pcquiet_import);
 	g_test_add_func("/engine/pump-opt-in", test_pump_opt_in);
 	g_test_add_func("/engine/software", test_software_channels);
+	g_test_add_func("/engine/nvml", test_nvml);
 	return g_test_run();
 }

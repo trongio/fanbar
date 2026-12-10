@@ -38,8 +38,13 @@ $(BUILD)/test-fanbar: daemon/tests/test_main.c $(LIB_SRC) $(HDRS) | $(BUILD)
 		-Idaemon/src $(shell pkg-config --cflags $(PKGS)) -o $@ daemon/tests/test_main.c \
 		$(LIB_SRC) $(LDLIBS)
 
-check: $(BUILD)/test-fanbar
-	$(BUILD)/test-fanbar
+$(BUILD)/fakenvml/libnvidia-ml.so.1: daemon/tests/fake_nvml.c
+	mkdir -p $(dir $@)
+	$(CC) -shared -fPIC -O1 -Wall -o $@ $<
+
+check: $(BUILD)/test-fanbar $(BUILD)/fakenvml/libnvidia-ml.so.1
+	d=$$(mktemp -d) && LD_LIBRARY_PATH=$(BUILD)/fakenvml FAKE_NVML_DIR=$$d \
+		$(BUILD)/test-fanbar; r=$$?; rm -rf $$d; exit $$r
 
 lint:
 	npx --no-install eslint extension
@@ -52,7 +57,7 @@ extension/schemas/gschemas.compiled: extension/schemas/*.gschema.xml
 
 pack: | $(BUILD)
 	gnome-extensions pack extension --force --out-dir=$(BUILD) \
-		--extra-source=lib --extra-source=icons --extra-source=LICENSE \
+		--extra-source=lib --extra-source=icons \
 		--schema=schemas/org.gnome.shell.extensions.fanbar.gschema.xml
 
 install-extension: pack

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.fanbar" path="/org/gnome/shell/extensions/fanbar/">
+    <key name="panel-label" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="rpm"/>
+        <choice value="temp"/>
+        <choice value="both"/>
+      </choices>
+      <default>'none'</default>
+      <summary>Text next to the top-bar icon</summary>
+      <description>none, rpm (fan speed), temp (temperature) or both.</description>
+    </key>
+    <key name="label-fan" type="s">
+      <default>''</default>
+      <summary>Fan id the panel label follows</summary>
+      <description>Empty picks the first controllable fan with a speed sensor.</description>
+    </key>
+  </schema>
+</schemalist>

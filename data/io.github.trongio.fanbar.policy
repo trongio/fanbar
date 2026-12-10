@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>fanbar</vendor>
+  <vendor_url>https://github.com/trongio/fanbar</vendor_url>
+  <action id="io.github.trongio.fanbar.control">
+    <description>Change fan profiles and curves</description>
+    <message>Authentication is required to change fan speeds</message>
+    <icon_name>weather-windy-symbolic</icon_name>
+    <defaults>
+      <!-- the user sitting at the machine needs no password; anyone else does -->
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

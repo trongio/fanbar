@@ -1,0 +1,38 @@
+[Unit]
+Description=fanbar fan control daemon
+Documentation=https://github.com/trongio/fanbar
+# Run after the sensor modules load and after pc-quiet's boot-time fan setup, so the
+# profile picked in fanbar wins.
+After=systemd-modules-load.service dbus.service nvidia-persistenced.service pc-quiet.service
+Wants=dbus.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/local/libexec/fanbard
+# Runs after every stop, clean or crash: fans go back to BIOS / driver auto.
+ExecStopPost=/usr/local/libexec/fanbard --restore
+Restart=on-failure
+RestartSec=2
+# The control loop pets the watchdog every 2 s; a hang means restart (and restore).
+WatchdogSec=10
+StateDirectory=fanbar
+ConfigurationDirectory=fanbar
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target
