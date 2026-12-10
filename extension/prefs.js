@@ -18,7 +18,7 @@ const LABEL_MODES = [
 
 function drawCurve(area, cr, width, height, points, minPct) {
     const pad = 28;
-    const w = width - pad - 8;
+    const w = width - pad - 18;
     const h = height - pad - 8;
     const x = t => pad + (t / 100) * w;
     const y = p => 8 + h - (p / 100) * h;

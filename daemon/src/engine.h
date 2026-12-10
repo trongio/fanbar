@@ -15,6 +15,7 @@ typedef struct {
 	const char *config_path; /* /etc/fanbar/fanbar.conf */
 	const char *pcquiet_dir; /* /var/lib/pc-quiet: BIOS backups to import, may be NULL */
 	bool use_nvml;
+	bool lenient_config; /* bad config = warn and use defaults (--restore, --list) */
 } FbOptions;
 
 typedef struct FbEngine FbEngine;

@@ -811,8 +811,16 @@ FbEngine *fb_engine_new(const FbOptions *opt, GError **err)
 	fb_state_init(&e->st);
 	e->pub_cpu = -1000;
 
-	if (!fb_config_load(&e->cfg, e->config_path, err))
-		goto fail;
+	GError *ce = NULL;
+	if (!fb_config_load(&e->cfg, e->config_path, &ce)) {
+		if (!opt->lenient_config) {
+			g_propagate_error(err, ce);
+			goto fail;
+		}
+		/* restoring BIOS settings must work even with a broken config file */
+		g_warning("%s; using defaults", ce->message);
+		g_error_free(ce);
+	}
 	if (g_mkdir_with_parents(e->state_dir, 0755) != 0) {
 		g_set_error(err, G_FILE_ERROR, g_file_error_from_errno(errno), "%s: %s",
 			    e->state_dir, g_strerror(errno));

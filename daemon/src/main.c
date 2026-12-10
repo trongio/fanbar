@@ -330,6 +330,7 @@ int main(int argc, char **argv)
 		.config_path = config ? config : "/etc/fanbar/fanbar.conf",
 		.pcquiet_dir = pcq ? pcq : "/var/lib/pc-quiet",
 		.use_nvml = !no_nvml,
+		.lenient_config = list || restore,
 	};
 	D.eng = fb_engine_new(&opt, &err);
 	if (!D.eng) {

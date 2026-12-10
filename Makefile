@@ -47,7 +47,7 @@ check: $(BUILD)/test-fanbar $(BUILD)/fakenvml/libnvidia-ml.so.1
 		$(BUILD)/test-fanbar; r=$$?; rm -rf $$d; exit $$r
 
 lint:
-	npx --no-install eslint extension
+	npx --no-install eslint extension tools
 
 $(BUILD):
 	mkdir -p $@
@@ -62,6 +62,8 @@ pack: | $(BUILD)
 
 install-extension: pack
 	gnome-extensions install --force $(BUILD)/$(UUID).shell-extension.zip
+	# extensions.gnome.org compiles schemas on install; a manual install must do it
+	glib-compile-schemas $${XDG_DATA_HOME:-$$HOME/.local/share}/gnome-shell/extensions/$(UUID)/schemas
 	@echo "Log out and back in (Wayland), then: gnome-extensions enable $(UUID)"
 
 clean:

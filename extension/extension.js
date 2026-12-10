@@ -268,7 +268,7 @@ class FanbarIndicator extends PanelMenu.Button {
             s.fans.find(f => f.controllable && f.rpm !== null) ?? s.fans[0];
         const parts = [];
         if ((mode === 'rpm' || mode === 'both') && fan?.rpm !== null && fan?.rpm !== undefined)
-            parts.push(`${fan.rpm}`);
+            parts.push(`${fan.rpm} rpm`);
         else if ((mode === 'rpm' || mode === 'both') && fan)
             parts.push(`${fan.percent}%`);
         if (mode === 'temp' || mode === 'both')

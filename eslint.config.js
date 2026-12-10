@@ -28,7 +28,7 @@ const gjsGlobals = {
 export default [
     js.configs.recommended,
     {
-        files: ['extension/**/*.js'],
+        files: ['extension/**/*.js', 'tools/**/*.js'],
         plugins: {jsdoc},
         languageOptions: {
             ecmaVersion: 2022,

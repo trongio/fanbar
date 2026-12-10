@@ -1,0 +1,6 @@
+{
+  "uuid": "demo-helper@fanbar",
+  "name": "fanbar demo helper",
+  "description": "Test tooling only: drives the fanbar menu in a headless shell and saves screenshots.",
+  "shell-version": ["45", "46", "47", "48"]
+}

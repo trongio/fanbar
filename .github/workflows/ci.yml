@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev gnome-shell-common
+      - name: Build daemon (release)
+        run: make -j4
+      - name: Tests (mock hwmon tree, fake NVML)
+        run: make check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lint extension
+        run: npm ci --include=dev && make lint
+      - name: Validate schema
+        run: glib-compile-schemas --strict --dry-run extension/schemas
