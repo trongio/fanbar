@@ -25,7 +25,8 @@ void fb_engine_free(FbEngine *e);
 
 /* Program the current profile into the hardware. */
 void fb_engine_apply(FbEngine *e);
-/* One control-loop step. Returns true when telemetry changed enough to publish. */
+/* One control-loop step: reads only the temperatures that drive decisions. Returns
+ * true when state changed (profile, critical override) and should be published. */
 bool fb_engine_tick(FbEngine *e);
 /* Put every fan back to its original settings (BIOS curve / driver auto). */
 void fb_engine_restore(FbEngine *e);

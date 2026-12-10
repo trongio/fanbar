@@ -14,8 +14,8 @@ A fan icon sits in the top bar. Its menu has **Auto**, **Quiet**, **Balanced**, 
 ## Why it is light
 
 - **Motherboard fans need zero CPU.** On Nuvoton NCT67xx/NCT68xx Super I/O chips (most ASUS, ASRock, MSI and Gigabyte boards from the last decade) fanbar writes your curve into the chip's own Smart Fan IV engine. The chip follows the curve by itself. Nothing on the PC polls for it.
-- **GPU fans get a tiny daemon.** Graphics cards have no hardware curve, so `fanbard` (C, about 70 KB, about 6 MB RSS) wakes once every 2 s, reads the GPU temperature through NVML, and applies the curve with hysteresis and ramp limits. No Python and no shell loops run anywhere in the control path.
-- **The extension does nothing while you don't look.** With the menu closed and no panel label, it holds one D-Bus signal subscription and no timers. Live readings stream only while the menu is open (or the label is turned on).
+- **GPU fans get a tiny daemon.** Graphics cards have no hardware curve, so `fanbard` (C, about 70 KB) wakes once every 2 s, reads only the GPU and CPU temperatures (about 1 µs of NVML time), and applies the curve with hysteresis and ramp limits. It never reads fan speeds in the loop: those are read only while the menu is open. No Python and no shell loops run anywhere in the control path.
+- **The extension does nothing while you don't look.** With the menu closed and no panel label, it has no timers, only D-Bus signals that fire when the profile changes or a critical temperature is hit. Readings are fetched every 2 s only while the menu is open (or the label is turned on).
 
 ## Supported hardware
 
@@ -110,7 +110,7 @@ Details, D-Bus API and the reasoning behind each choice: [docs/DESIGN.md](docs/D
 
 ```sh
 make            # daemon, release flags (LTO, PIE, FORTIFY, full RELRO)
-make check      # 21 unit + integration tests on a mock hwmon tree and a fake NVML library
+make check      # 22 unit + integration tests on a mock hwmon tree and a fake NVML library
 npm ci && make lint   # ESLint for the extension
 make pack       # extension zip for extensions.gnome.org
 tools/demo.sh out/    # headless GNOME Shell + mock hardware: screenshots and GIF

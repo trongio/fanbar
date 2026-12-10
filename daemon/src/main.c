@@ -29,7 +29,7 @@ static const char introspection_xml[] =
 	"  <method name='SetLabel'><arg type='s' name='fan_id' direction='in'/>"
 	"   <arg type='s' name='label' direction='in'/></method>"
 	"  <signal name='ProfileChanged'><arg type='s' name='profile'/></signal>"
-	"  <signal name='Telemetry'><arg type='s' name='json'/></signal>"
+	"  <signal name='StateChanged'><arg type='s' name='json'/></signal>"
 	"  <property name='Version' type='s' access='read'/>"
 	" </interface>"
 	"</node>";
@@ -81,7 +81,7 @@ static void publish(bool profile_changed)
 	g_autofree char *json = fb_engine_json(D.eng);
 	if (profile_changed)
 		emit("ProfileChanged", fb_profile_name(fb_engine_profile(D.eng)));
-	emit("Telemetry", json);
+	emit("StateChanged", json);
 }
 
 static gboolean on_tick(gpointer data)

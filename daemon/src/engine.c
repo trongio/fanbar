@@ -40,7 +40,6 @@ typedef struct {
 	FbCurve hw;     /* points we expect in the chip (k = npoints - 1) */
 	int hw_enable;  /* enable value we expect, 0 = do not verify */
 	int last_pct;   /* last software value written, -1 none */
-	int pub_rpm, pub_pct, pub_temp;
 } Fan;
 
 struct FbEngine {
@@ -56,9 +55,9 @@ struct FbEngine {
 	bool imported_pcquiet;
 	unsigned ticks, last_rescan_tick;
 	bool need_rescan;
-	int pub_cpu;
 	FbProfile pub_profile;
 	bool pub_hot, published;
+	int pub_forced;
 };
 
 /* Small per-board label map. Unknown boards fall back to driver labels. */
@@ -753,13 +752,22 @@ static bool read_temp(const char *path, double *out)
 	return true;
 }
 
-static void read_sensors(FbEngine *e)
+/* full = false is the control loop: only the temperatures that drive a decision
+ * (CPU, and each GPU that has a software-driven fan). No fan speeds, no duty, no
+ * readings for fans the chip drives itself. full = true is for GetState / --list. */
+static void read_sensors(FbEngine *e, bool full)
 {
 	read_temp(e->cpu_temp_path, &e->cpu_temp);
 	double gpu_temp[8] = { 0 };
 	bool gpu_read[8] = { false };
 	for (guint i = 0; i < e->fans->len; i++) {
 		Fan *f = e->fans->pdata[i];
+		bool needed = f->controllable && f->cls == FB_CLASS_GPU;
+		if (!full && !needed) {
+			if (f->kind == K_HW_MANUAL)
+				f->temp = e->cpu_temp;
+			continue;
+		}
 		if (!f->dir) { /* NVML fan (controlled or monitor-only) */
 			int g = CLAMP(f->gpu, 0, 7);
 			if (!gpu_read[g]) {
@@ -770,12 +778,14 @@ static void read_sensors(FbEngine *e)
 			}
 			f->temp = gpu_temp[g];
 			int pct;
-			if (fb_nvml_fan_get(f->gpu, f->gfan, &pct))
+			if (full && fb_nvml_fan_get(f->gpu, f->gfan, &pct))
 				f->pct = pct;
 			continue;
 		}
 		if (!read_temp(f->temp_path, &f->temp))
 			f->temp = e->cpu_temp;
+		if (!full)
+			continue;
 		long v;
 		if (f->rpm_path && fb_read_long(f->rpm_path, &v))
 			f->rpm = (int)v;
@@ -809,7 +819,6 @@ FbEngine *fb_engine_new(const FbOptions *opt, GError **err)
 	e->orig = g_key_file_new();
 	fb_config_init_defaults(&e->cfg);
 	fb_state_init(&e->st);
-	e->pub_cpu = -1000;
 
 	GError *ce = NULL;
 	if (!fb_config_load(&e->cfg, e->config_path, &ce)) {
@@ -854,7 +863,7 @@ FbEngine *fb_engine_new(const FbOptions *opt, GError **err)
 	}
 	if (first_run)
 		fb_state_save(&e->st, e->state_path, NULL);
-	read_sensors(e);
+	read_sensors(e, true);
 	return e;
 fail:
 	fb_engine_free(e);
@@ -884,7 +893,7 @@ void fb_engine_free(FbEngine *e)
 
 void fb_engine_apply(FbEngine *e)
 {
-	read_sensors(e);
+	read_sensors(e, false);
 	for (guint i = 0; i < e->fans->len; i++)
 		apply_fan(e, e->fans->pdata[i]);
 }
@@ -907,18 +916,20 @@ void fb_engine_rescan(FbEngine *e)
 	fb_engine_apply(e);
 }
 
-static bool telemetry_changed(FbEngine *e)
+static int forced_count(FbEngine *e)
 {
-	bool changed = !e->published || e->pub_profile != e->st.profile ||
-		       e->pub_hot != e->cpu_hot || abs((int)lround(e->cpu_temp) - e->pub_cpu) >= 1;
-	for (guint i = 0; i < e->fans->len; i++) {
-		Fan *f = e->fans->pdata[i];
-		int tol = MAX(25, f->pub_rpm / 30);
-		if (abs(f->rpm - f->pub_rpm) >= tol || f->pct != f->pub_pct ||
-		    abs((int)lround(f->temp) - f->pub_temp) >= 1)
-			changed = true;
-	}
-	return changed;
+	int n = 0;
+	for (guint i = 0; i < e->fans->len; i++)
+		n += ((Fan *)e->fans->pdata[i])->forced;
+	return n;
+}
+
+/* The loop publishes state changes only (profile, critical override), never readings:
+ * readings are read on demand by GetState. */
+static bool state_changed(FbEngine *e)
+{
+	return !e->published || e->pub_profile != e->st.profile || e->pub_hot != e->cpu_hot ||
+	       e->pub_forced != forced_count(e);
 }
 
 bool fb_engine_tick(FbEngine *e)
@@ -926,7 +937,7 @@ bool fb_engine_tick(FbEngine *e)
 	e->ticks++;
 	if (e->need_rescan && e->ticks - e->last_rescan_tick >= 5)
 		fb_engine_rescan(e);
-	read_sensors(e);
+	read_sensors(e, false);
 	e->cpu_hot = update_hot(e->cpu_hot, e->cpu_temp, e->cfg.cpu_crit, e->cfg.crit_release);
 	bool verify = e->ticks % VERIFY_EVERY == 0;
 
@@ -935,8 +946,7 @@ bool fb_engine_tick(FbEngine *e)
 		if (!f->controllable)
 			continue;
 		bool hot = f->cls == FB_CLASS_CHIP
-				   ? e->cpu_hot || update_hot(f->hot, f->temp, e->cfg.cpu_crit,
-							      e->cfg.crit_release)
+				   ? e->cpu_hot
 				   : update_hot(f->hot, f->temp, e->cfg.gpu_crit, e->cfg.crit_release);
 		f->hot = hot;
 		if (hot && !f->forced) {
@@ -955,7 +965,7 @@ bool fb_engine_tick(FbEngine *e)
 			apply_fan(e, f);
 		}
 	}
-	return telemetry_changed(e);
+	return state_changed(e);
 }
 
 bool fb_engine_set_profile(FbEngine *e, const char *name, GError **err)
@@ -1070,6 +1080,7 @@ static const char *kind_name(Kind k)
 
 char *fb_engine_json(FbEngine *e)
 {
+	read_sensors(e, true);
 	GString *s = g_string_sized_new(2048);
 	g_string_append_printf(s,
 			       "{\"version\":1,\"profile\":\"%s\",\"fixed\":%d,\"cpu_temp\":%.1f,"
@@ -1113,14 +1124,11 @@ char *fb_engine_json(FbEngine *e)
 			g_string_append_printf(s, ",\"curve\":\"%s\",\"custom_curve\":\"%s\"", cs, us);
 		}
 		g_string_append_c(s, '}');
-		f->pub_rpm = f->rpm;
-		f->pub_pct = f->pct;
-		f->pub_temp = (int)lround(f->temp);
 	}
 	g_string_append(s, "]}");
-	e->pub_cpu = (int)lround(e->cpu_temp);
 	e->pub_profile = e->st.profile;
 	e->pub_hot = e->cpu_hot;
+	e->pub_forced = forced_count(e);
 	e->published = true;
 	return g_string_free(s, FALSE);
 }

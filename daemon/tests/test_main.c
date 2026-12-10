@@ -660,6 +660,32 @@ static void test_software_channels(void)
 	fx_done(&x);
 }
 
+/* The loop never reads fan speeds and publishes only state changes. */
+static void test_loop_publishes_state_only(void)
+{
+	Fx x;
+	fx_init(&x);
+	fx_open(&x);
+	GError *err = NULL;
+	g_assert_true(fb_engine_set_profile(x.e, "quiet", &err));
+	g_free(fb_engine_json(x.e));
+	g_assert_false(fb_engine_tick(x.e));
+	wl(x.root, NCT "fan1_input", 1800); /* readings change: nothing to publish */
+	wl(x.root, NCT "temp9_input", 70000);
+	wl(x.root, CORE "temp1_input", 75000);
+	g_assert_false(fb_engine_tick(x.e));
+	/* the speed sensor can even vanish: the loop does not read it */
+	g_autofree char *rp = g_build_filename(x.root, NCT "fan1_input", NULL);
+	g_unlink(rp);
+	g_assert_false(fb_engine_tick(x.e));
+	wl(x.root, CORE "temp1_input", 95000); /* critical: a state change */
+	g_assert_true(fb_engine_tick(x.e));
+	g_autofree char *json = fb_engine_json(x.e);
+	g_assert_nonnull(strstr(json, "\"critical\":true"));
+	g_assert_false(fb_engine_tick(x.e));
+	fx_done(&x);
+}
+
 /* Needs the fake NVML library (make check sets LD_LIBRARY_PATH and FAKE_NVML_DIR). */
 static void test_nvml(void)
 {
@@ -744,5 +770,6 @@ int main(int argc, char **argv)
 	g_test_add_func("/engine/pump-opt-in", test_pump_opt_in);
 	g_test_add_func("/engine/software", test_software_channels);
 	g_test_add_func("/engine/nvml", test_nvml);
+	g_test_add_func("/engine/state-only", test_loop_publishes_state_only);
 	return g_test_run();
 }

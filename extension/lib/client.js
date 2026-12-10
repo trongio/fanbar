@@ -26,9 +26,8 @@ export class FanbarClient {
     constructor(handlers = {}) {
         this._handlers = handlers;
         this._bus = getBus();
-        this._telemetryId = 0;
+        this._stateId = 0;
         this._profileId = 0;
-        this._wantTelemetry = false;
         this.available = false;
         this.state = null;
         this._watchId = Gio.bus_watch_name_on_connection(this._bus, BUS_NAME,
@@ -47,7 +46,7 @@ export class FanbarClient {
                     this.state.profile = profile;
                 this._handlers.onProfile?.(profile);
             });
-        this._syncTelemetry();
+        this._subscribeState();
         this._handlers.onAvailable?.(true);
         this.refresh().catch(e => console.warn(`fanbar: ${e.message}`));
     }
@@ -62,35 +61,20 @@ export class FanbarClient {
     _unsubscribe() {
         if (this._profileId)
             this._bus.signal_unsubscribe(this._profileId);
-        if (this._telemetryId)
-            this._bus.signal_unsubscribe(this._telemetryId);
+        if (this._stateId)
+            this._bus.signal_unsubscribe(this._stateId);
         this._profileId = 0;
-        this._telemetryId = 0;
+        this._stateId = 0;
     }
 
-    /**
-     * Live telemetry costs a JSON parse every couple of seconds, so it is only
-     * subscribed while somebody looks at it (menu open, label shown, prefs).
-     *
-     * @param {boolean} want subscribe when true
-     */
-    setTelemetry(want) {
-        this._wantTelemetry = want;
-        this._syncTelemetry();
-    }
-
-    _syncTelemetry() {
-        if (this._wantTelemetry && this.available && !this._telemetryId) {
-            this._telemetryId = this._bus.signal_subscribe(BUS_NAME, INTERFACE, 'Telemetry',
-                OBJECT_PATH, null, Gio.DBusSignalFlags.NONE,
-                (_c, _s, _p, _i, _n, params) => {
-                    const [json] = params.deep_unpack();
-                    this._setState(json);
-                });
-        } else if ((!this._wantTelemetry || !this.available) && this._telemetryId) {
-            this._bus.signal_unsubscribe(this._telemetryId);
-            this._telemetryId = 0;
-        }
+    _subscribeState() {
+        // Fires only on state changes (profile, critical override), never on readings.
+        this._stateId = this._bus.signal_subscribe(BUS_NAME, INTERFACE, 'StateChanged',
+            OBJECT_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _s, _p, _i, _n, params) => {
+                const [json] = params.deep_unpack();
+                this._setState(json);
+            });
     }
 
     _setState(json) {
@@ -118,6 +102,12 @@ export class FanbarClient {
         });
     }
 
+    /**
+     * Fresh readings (fan speeds, temperatures). The daemon reads the hardware only
+     * when asked, so callers do this only while something is on screen.
+     *
+     * @returns {Promise<object>} state
+     */
     async refresh() {
         const reply = await this._call('GetState');
         const [json] = reply.deep_unpack();

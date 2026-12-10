@@ -97,11 +97,8 @@ class FanbarIndicator extends PanelMenu.Button {
             onAvailable: a => this._onAvailable(a),
         });
 
-        this.menu.connect('open-state-changed', (_m, open) => {
-            this._syncTelemetry();
-            if (open && this._client.available)
-                this._client.refresh().catch(e => this._error(e));
-        });
+        this._pollId = 0;
+        this.menu.connect('open-state-changed', () => this._syncPolling());
         this._settingsIds = [
             this._settings.connect('changed::panel-label', () => this._syncLabel()),
             this._settings.connect('changed::label-fan', () => this._syncLabel()),
@@ -182,6 +179,7 @@ class FanbarIndicator extends PanelMenu.Button {
     }
 
     _onAvailable(available) {
+        this._syncPolling();
         this._offline.visible = !available;
         this._profileSection.actor.visible = available;
         this._fansSep.visible = available;
@@ -245,16 +243,32 @@ class FanbarIndicator extends PanelMenu.Button {
     }
 
     _syncLabel() {
-        this._syncTelemetry();
+        this._syncPolling();
         if (this._client.state)
             this._updateLabel(this._client.state);
         else
             this._label.visible = false;
     }
 
-    _syncTelemetry() {
-        const want = this.menu.isOpen || this._settings.get_string('panel-label') !== 'none';
-        this._client.setTelemetry(want);
+    // Readings are fetched only while visible: menu open or panel label on.
+    // Otherwise the extension has no timer and the daemon reads no fan speeds.
+    _syncPolling() {
+        const want = this._client?.available &&
+            (this.menu.isOpen || this._settings.get_string('panel-label') !== 'none');
+        if (want && !this._pollId) {
+            this._poll();
+            this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+                this._poll();
+                return GLib.SOURCE_CONTINUE;
+            });
+        } else if (!want && this._pollId) {
+            GLib.source_remove(this._pollId);
+            this._pollId = 0;
+        }
+    }
+
+    _poll() {
+        this._client.refresh().catch(e => console.warn(`fanbar: ${e.message}`));
     }
 
     _updateLabel(s) {
@@ -307,6 +321,9 @@ class FanbarIndicator extends PanelMenu.Button {
     }
 
     destroy() {
+        if (this._pollId)
+            GLib.source_remove(this._pollId);
+        this._pollId = 0;
         if (this._fixedTimeout)
             GLib.source_remove(this._fixedTimeout);
         this._fixedTimeout = 0;
