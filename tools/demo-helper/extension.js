@@ -84,6 +84,13 @@ export default class DemoHelper extends Extension {
         await menuShot('menu');
         ind.menu.close(false);
 
+        ind._settings.set_boolean('show-readings', false);
+        ind.menu.open(false);
+        await sleep(1500);
+        await menuShot('menu-set-only');
+        ind.menu.close(false);
+        ind._settings.set_boolean('show-readings', true);
+
         ind._settings.set_string('panel-label', 'both');
         await sleep(2600);
         await shot(`${out}/panel.png`, monitor.width - 420, 0, 420, Main.panel.height);

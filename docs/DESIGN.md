@@ -118,7 +118,7 @@ The unit runs with `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp`, `NoN
 | `SetCurve(s fan_id, s points)` | | `"40:35,55:57,70:78,85:100"`; empty resets to Balanced |
 | `SetLabel(s fan_id, s label)` | | empty restores the detected name |
 | signal `ProfileChanged(s)` | | |
-| signal `Telemetry(s json)` | | same JSON as `GetState`, only when something changed (1 °C, 1 %, or ~3 % rpm) |
+| signal `StateChanged(s json)` | | same JSON as `GetState`, only on state changes (profile, critical override on/off); never for readings |
 | property `Version` | `s` | |
 
 State JSON:
@@ -136,12 +136,21 @@ Fan ids are `<hwmon name>/pwmN` (or `<name>-<device>/pwmN` when two chips share 
 
 ## Extension cost model
 
-- Closed menu, no label: one `ProfileChanged` signal subscription (fires only on profile changes) and a bus name watch. No timers.
-- Menu open or label enabled: also subscribes to `Telemetry` and parses one small JSON message when readings change (at most every 2 s).
+- Closed menu, no label: two signal subscriptions (`ProfileChanged`, `StateChanged`, both rare) and a bus name watch. No timers.
+- Menu open with **Show readings** on (setting `show-readings`, off by default), or panel label enabled: calls `GetState` every 2 s. Only then does the daemon read fan speeds and duty. With readings off and no label, the daemon never reads a fan speed.
+
+## What the control loop reads
+
+Fan speeds are never needed to *set* fans, so the 2 s loop reads only what drives a decision:
+
+- the CPU package temperature (critical override, software motherboard curves);
+- each GPU's temperature, only if that GPU has a fan fanbar controls (one NVML call, about 1 µs).
+
+It does not read RPM, duty, or the temperature of fans the chip drives itself. Measured on an RTX 3090: reading the two GPU fan speeds cost about 0.8 ms of CPU per tick, the temperature read costs about 1 µs. Readings are taken only inside `GetState`, which the extension calls only while its menu or label is visible.
 - The fixed-speed slider sends one `SetFixed` 350 ms after it stops moving.
 
 ## Testing
 
-- `make check` builds the engine with ASan/UBSan and runs 21 tests: curve math, validation, resampling, clamping, hysteresis, ramp limits, stop-safe behaviour, config parsing and rejection, pump detection, floors, and integration tests that build a mock hwmon tree (the owner's NCT6798 layout, an IT8686, an AMD GPU, an unknown driver) in a temp dir: discovery, profile writes, pump untouched, fixed speed floors, custom curves, persistence across restarts, critical override with release band (also in Auto), drift re-apply, restore, pc-quiet import, pump opt-in, software channels with ramp limits.
+- `make check` builds the engine with ASan/UBSan and runs 22 tests: curve math, validation, resampling, clamping, hysteresis, ramp limits, stop-safe behaviour, config parsing and rejection, pump detection, floors, and integration tests that build a mock hwmon tree (the owner's NCT6798 layout, an IT8686, an AMD GPU, an unknown driver) in a temp dir: discovery, profile writes, pump untouched, fixed speed floors, custom curves, persistence across restarts, critical override with release band (also in Auto), drift re-apply, restore, pc-quiet import, pump opt-in, software channels with ramp limits, and that the loop never reads fan speeds or publishes readings.
 - A fake `libnvidia-ml.so.1` (`daemon/tests/fake_nvml.c`) stands in for an RTX 3090 with two fans, loaded through `LD_LIBRARY_PATH`, for the NVML test and the demo.
 - `tools/demo.sh` runs a throwaway headless GNOME Shell on a private D-Bus session with keyfile settings, the daemon on the session bus against the mock tree and fake NVML, and a helper extension that clicks through the menu and saves the screenshots used in the README.

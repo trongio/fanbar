@@ -87,9 +87,19 @@ export default class FanbarPreferences extends ExtensionPreferences {
         window.add(panelPage);
 
         // ---- Top bar page
+        const readGroup = new Adw.PreferencesGroup({title: 'Readings'});
+        const readRow = new Adw.SwitchRow({
+            title: 'Show fan speeds and temperatures',
+            subtitle: 'Off: the menu only sets fans, and the daemon never reads fan speeds. ' +
+                'On: readings refresh every 2 s while the menu is open.',
+        });
+        settings.bind('show-readings', readRow, 'active', 0);
+        readGroup.add(readRow);
+        panelPage.add(readGroup);
+
         const labelGroup = new Adw.PreferencesGroup({
             title: 'Panel label',
-            description: 'Text next to the fan icon. Off by default: the icon alone costs nothing.',
+            description: 'Text next to the fan icon. Off by default: the icon alone costs nothing. A label reads the fans every 2 s, even with readings off in the menu.',
         });
         const modeRow = new Adw.ComboRow({
             title: 'Show',
