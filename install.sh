@@ -101,7 +101,7 @@ do_install() {
 [fanbar] pc-quiet.service is enabled. fanbar imported its BIOS backups (so "Auto" is the
          real BIOS curve) and starts in the Quiet profile, which matches pc-quiet's curve.
          pc-quiet still reprograms the fan chip at boot and after resume; fanbar notices
-         and puts the selected profile back within 30 s. RGB handling is unaffected.
+         and takes the fans back within 30 s. RGB handling is unaffected.
 EOF
 	fi
 	cat <<EOF

@@ -16,15 +16,15 @@ By default fanbar only *sets* fans and never reads their speeds. Turn on **Show 
 
 ## Why it is light
 
-- **Motherboard fans need zero CPU.** On Nuvoton NCT67xx/NCT68xx Super I/O chips (most ASUS, ASRock, MSI and Gigabyte boards from the last decade) fanbar writes your curve into the chip's own Smart Fan IV engine. The chip follows the curve by itself. Nothing on the PC polls for it.
-- **GPU fans get a tiny daemon.** Graphics cards have no hardware curve, so `fanbard` (C, about 70 KB) wakes once every 2 s, reads only the GPU and CPU temperatures (about 1 µs of NVML time), and applies the curve with hysteresis and ramp limits. It never reads fan speeds in the loop: those are read only while the menu is open. No Python and no shell loops run anywhere in the control path.
+- **One tiny daemon drives every fan.** `fanbard` (C, about 70 KB) wakes once every 2 s, reads only the CPU and GPU temperatures (about 1 µs of NVML time), and applies each fan's curve with smoothing, hysteresis and ramp limits. It never reads fan speeds in the loop: those are read only while the menu is open. No Python and no shell loops run anywhere in the control path.
+- **Chip curves are opt-in.** Nuvoton NCT67xx chips can run a curve by themselves (Smart Fan IV), with no loop at all. Some boards' chips stop following any curve once Linux has written to them, and then keep the fans at whatever speed they last had (seen on the ASUS ROG STRIX B760-I). So fanbar drives motherboard fans itself by default; set `hardware_curves=true` in `/etc/fanbar/fanbar.conf` if your chip does follow its curve.
 - **The extension does nothing while you don't look.** With the menu closed and no panel label, it has no timers, only D-Bus signals that fire when the profile changes or a critical temperature is hit. Readings are off by default; when turned on they are fetched every 2 s only while the menu is open (or the label is turned on).
 
 ## Supported hardware
 
 | What | How | Notes |
 | --- | --- | --- |
-| Nuvoton NCT6775 to NCT6799 (driver `nct6775`) | hardware curve in the chip | channels the BIOS runs in Smart Fan IV mode; other modes get a software curve |
+| Nuvoton NCT6775 to NCT6799 (driver `nct6775`) | software curve | Auto follows the BIOS's own curve; `hardware_curves=true` hands curves to the chip instead |
 | ITE IT87xx (driver `it87`) | software curve | manual PWM mode |
 | NVIDIA GPUs (driver with NVML, 470+) | software curve via NVML | needs root, which the daemon has; min speed is the card's own floor |
 | AMD GPUs (`amdgpu` `pwm1`) | software curve | follows junction temperature |
@@ -60,7 +60,7 @@ sudo ./install.sh purge       # also delete saved BIOS values and config
 
 - **Pumps are never touched.** A header is treated as a pump when its name says so, or when the BIOS runs it flat out (full-speed mode, manual 100 %, a curve that is 100 % everywhere, or 2500+ rpm at 100 %). Pump control is opt-in per header in `/etc/fanbar/fanbar.conf`, and even then the floor is at least 60 %.
 - **Never below a safe minimum.** Each fan has a floor: the BIOS's own lowest curve point (20 % on most boards), the GPU's NVML minimum, or a value you set. A fan only stops if you mark it `stop_safe=true`.
-- **Critical temperature wins.** At 90 °C CPU or 85 °C GPU (configurable) every controllable fan goes to 100 % at once, whatever the profile, including Auto. It is released 5 °C lower.
+- **Critical temperature wins.** At 90 °C CPU or 85 °C GPU (configurable) every controllable fan goes to 100 %, whatever the profile, including Auto. It takes three readings in a row (4 to 6 s), so a one-off sensor spike does not set it off, and it is released 5 °C lower.
 - **Original settings are saved and restored.** On first run the daemon stores the chip's BIOS settings in `/var/lib/fanbar/original.ini`. **Auto** restores them. When the daemon stops or crashes, `ExecStopPost` restores them and hands GPU fans back to the driver. A systemd watchdog restarts a hung daemon.
 - **The daemon trusts nothing it receives.** Only known fan ids, curves of 2 to 8 points with rising temperatures and non-decreasing speeds, 0 to 120 °C, 0 to 100 %, and labels of printable text. Unknown drivers are read-only.
 - **Others reprogramming the chip are undone.** Every 30 s the daemon checks that the chip still holds its curve (BIOS after resume, other tools) and puts it back. It also re-applies after resume from suspend.
@@ -91,7 +91,7 @@ List what the daemon sees (read only, works without root): `/usr/local/libexec/f
 
 ## Coexisting with other fan tools
 
-- **Boot scripts that program Smart Fan IV** (for example a `pc-quiet.sh` that keeps BIOS backups in `/var/lib/pc-quiet/pwmN.bak`): fanbar imports those backups, so Auto means the real BIOS curve, and starts in Quiet on such machines. If the script reprograms the chip again at boot or resume, fanbar puts the chosen profile back within 30 s.
+- **Boot scripts that program Smart Fan IV** (for example a `pc-quiet.sh` that keeps BIOS backups in `/var/lib/pc-quiet/pwmN.bak`): fanbar imports those backups, so Auto means the real BIOS curve, and starts in Quiet on such machines. If the script or the BIOS reprograms the chip again at boot or resume, fanbar takes the fans back within 30 s.
 - **`nvidia-settings` / other GPU fan tools**: don't run them at the same time. fanbar resets GPU fans to driver auto when you pick Auto or stop the daemon.
 - **fancontrol (lm-sensors)**: disable it (`sudo systemctl disable --now fancontrol`), both would write the same PWM files.
 
